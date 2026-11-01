@@ -2154,6 +2154,8 @@ def arm_view(path, size=(1600, 900), side="right", centre_mark=None, fov_deg=50.
                     pass
             if getattr(FP, "point_a", {}).get("r"):
                 pts["point_a"] = Vector(list(FP.point_a_world("r")[0]))
+            if getattr(FP, "thumb_t", {}).get("r"):
+                pts["thumb_t"] = Vector(list(FP.thumb_t_world("r")[0]))
         except Exception as e_:
             pts.setdefault("_line_b_error", None)
             print("arm_view line B markers:", repr(e_)[:120])
@@ -2257,7 +2259,41 @@ if POSE_ENGINE == "fakepose" and not job.get("experiment"):
         if not report["line_b"]["check"]["ok"]:
             json.dump(report, open(os.path.join(OUT, "hands.json"), "w", encoding="utf-8"), indent=1, default=str)
             raise ValueError("line B misses its definition on %s: %s" % (facts["name"], json.dumps(report["line_b"]["check"])))
+    if job.get("touch_only"):
+        # measure the touch points and stop before any hand is placed (the owner's rule: touch points first)
+        if hasattr(FP, "middle_section"):
+            report["middle_section_cm"] = FP.middle_section("r")
+        try:
+            # the hand's own reach, straight digits (intrinsic, the hand's skin as measured): web fold to the index's
+            # end pad and tip, web fold to the thumb's tip; and the targets' distances, to compare before placing
+            import numpy as _np
+            FP.L.natural_open("r", index_extended=True)
+            FP._pose_abs("r", "index", [0.0, 0.0, 0.0])
+            FP._pose_abs("r", "thumb", [0.0, 0.0, 0.0])
+            bpy.context.view_layer.update()
+            wf = _np.array(list(FP.L._anchor("r", "web_fold")))
+            pads = FP.L.index_pad_line("r")["pads"]
+            reach = {"web_to_index_end_pad_cm": round(float(_np.linalg.norm(_np.array(pads[max(pads)]) - wf)) * 100.0, 2),
+                     "web_to_index_tip_cm": round(float(_np.linalg.norm(_np.array(list(FP.L._anchor("r", "index_tip"))) - wf)) * 100.0, 2),
+                     "web_to_thumb_tip_cm": round(float(_np.linalg.norm(_np.array(list(FP.L._anchor("r", "thumb_tip"))) - wf)) * 100.0, 2)}
+            if getattr(FP, "point_a", {}).get("r"):
+                Wp = FP.point_a_world("r")[0]
+                reach["W_to_line_B_mid_cm"] = round(float(_np.linalg.norm(FP.line_b_world("r")["mid"] - Wp)) * 100.0, 2)
+                if getattr(FP, "thumb_t", {}).get("r"):
+                    reach["W_to_T_cm"] = round(float(_np.linalg.norm(FP.thumb_t_world("r")[0] - Wp)) * 100.0, 2)
+            report["reach"] = reach
+        except Exception as e_:
+            report["reach"] = {"error": repr(e_)[:200]}
+        json.dump(report, open(os.path.join(OUT, "hands.json"), "w", encoding="utf-8"), indent=1, default=str)
+        raise ValueError("touch_only: stopped before any hand")
     Hr_, fr_, rr_ = FP.grasp("r", "grip", "palm")
+    # the hold's finger joints in the gun mesh's frame (m), for the contact rules' wrap check (meaning plan Step 3)
+    _Ri = RA.matrix_world.inverted()
+    report["hold_joints"] = {"frame": "the gun armature's frame, m (the hold mesh's own frame)", "r": {
+        d_: [list(_Ri @ L._bw(L._n("finger", "r", d_, j_)).translation) for j_ in ("01", "02", "03")]
+        + [list(_Ri @ (L.arm.matrix_world @ L.arm.pose.bones[L._n("finger", "r", d_, "03")].tail))]
+        for d_ in ("thumb", "index", "middle", "ring", "pinky")}}
+    report["hold_joints"]["r"]["hand"] = [list(_Ri @ L._bw(L._n("hand", "r")).translation)]
     # the idle is the aim pulled in (the owner: "the idle position is just the aim position with a pull"); an "aim"
     # clip (the idle's frames, not pulled) keeps the aim itself
     PULL = FP.presets.get("idle_pull")
