@@ -1366,6 +1366,9 @@ def six_views(side, step=None):
             x_ = upv.cross(z_).normalized()
             y_ = z_.cross(x_)
             cam.rotation_euler = Matrix((x_, y_, z_)).transposed().to_euler()
+            # each view's camera (world, m), so a marker's pixel is exact: ((p - centre).x / scale + 0.5) * width
+            report.setdefault("view_cameras", {})[os.path.basename(d_) + "/" + name_] = {
+                "centre": list(centre), "x": list(x_), "y": list(y_), "scale": cam_d.ortho_scale, "px": 900}
             sc_.render.stamp_note_text = ("DEV VIEW, not the game view: %s, the %s hand as the hold posed it, the other "
                                           "hand hidden. Red: clip past the give, orange: pressing within the give, "
                                           "yellow: touching" % (name_.replace("_", " "), "right" if side == "r" else "left")
@@ -2289,11 +2292,22 @@ if POSE_ENGINE == "fakepose" and not job.get("experiment"):
     Hr_, fr_, rr_ = FP.grasp("r", "grip", "palm")
     # the hold's finger joints in the gun mesh's frame (m), for the contact rules' wrap check (meaning plan Step 3)
     _Ri = RA.matrix_world.inverted()
-    report["hold_joints"] = {"frame": "the gun armature's frame, m (the hold mesh's own frame)", "r": {
+    # the tip is the gate's (Pose Lab _finger_tip): an FBX rig keeps no fingertip, so the end bone's tail can point
+    # anywhere (2026-11-01 it drew zigzag fingers the pose did not have)
+    report["hold_joints"] = {"frame": "the gun armature's frame, m (the hold mesh's own frame)",
+                             "tip": "Pose Lab _finger_tip, the hand gate's tip", "r": {
         d_: [list(_Ri @ L._bw(L._n("finger", "r", d_, j_)).translation) for j_ in ("01", "02", "03")]
-        + [list(_Ri @ (L.arm.matrix_world @ L.arm.pose.bones[L._n("finger", "r", d_, "03")].tail))]
+        + [list(_Ri @ L._finger_tip(d_, "r"))]
         for d_ in ("thumb", "index", "middle", "ring", "pinky")}}
     report["hold_joints"]["r"]["hand"] = [list(_Ri @ L._bw(L._n("hand", "r")).translation)]
+    report["hold_joints"]["world_r"] = {d_: [list(RA.matrix_world @ Vector(p_)) for p_ in v_]
+                                        for d_, v_ in report["hold_joints"]["r"].items()}
+    if job.get("joint_marks"):
+        # the joints drawn as balls on the hold's pictures, one colour per digit (dev view)
+        _jc = {"thumb": (0.86, 0.0, 0.47, 1.0), "index": (1.0, 0.55, 0.0, 1.0), "middle": (0.0, 0.43, 0.9, 1.0),
+               "ring": (0.0, 0.63, 0.47, 1.0), "pinky": (0.47, 0.24, 0.78, 1.0)}
+        L._touch_marks = [(Vector(p_), _jc[d_]) for d_, v_ in report["hold_joints"]["world_r"].items() if d_ in _jc
+                          for p_ in v_]
     # the idle is the aim pulled in (the owner: "the idle position is just the aim position with a pull"); an "aim"
     # clip (the idle's frames, not pulled) keeps the aim itself
     PULL = FP.presets.get("idle_pull")
